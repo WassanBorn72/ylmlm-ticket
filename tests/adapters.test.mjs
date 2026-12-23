@@ -245,3 +245,34 @@ test('TIGETの新しい0件ページは成功扱い、確認画面や壊れた�
   const [result]=await collectTickets({...config,sources:[s]},{fetchPage:async url=>({url,html})});assert.equal(result.status,status);assert.equal(result.events.length,0);
  }
 });
+
+test('TicketDive の複数公演と当日の ASTROXMAS を同時に取得する', async () => {
+  const site = { ...source('ticketdive'), listingUrls: ['https://ticketdive.com/search?q=test'] };
+  const settings = { ...config, sources: [site] };
+  const listing = '<div class="SearchPage_container__sample"><a href="/event/ylbum2027">ツアー</a><a href="/event/20261224_astroxmas">ASTROXMAS</a></div>';
+  const results = await collectTickets(settings, { fetchPage: async url => ({
+    url, html: url.includes('/search') ? listing : fixture(url.split('/').pop()),
+  }) });
+  assert.equal(results[0].status, 'ok', results[0].errors.join());
+  const today = '2026-12-23T18:00:00Z';
+  const state = applyResults(emptyState(), results, settings, today);
+  const [astro, first, second, ...rest] = feedFromState(state, settings, today).events;
+  assert.match(astro.title, /ASTROXMAS 2026/);
+  assert.equal(astro.date, '2026-12-24');
+  assert.equal(astro.doorsAt, '2026-12-24T07:45:00.000Z');
+  assert.equal(astro.startAt, '2026-12-24T08:00:00.000Z');
+  assert.deepEqual(astro.offers.map(o => o.price), [3600, 6600]);
+  assert.deepEqual(astro.staleSourceIds, []);
+  assert.equal(first.venue, '秋葉原Galaxy');
+  assert.equal(first.doorsAt, '2027-01-09T03:00:00.000Z');
+  assert.equal(first.startAt, '2027-01-09T03:30:00.000Z');
+  assert.deepEqual(first.offers.map(o => o.price), [8000, 3000, 45000, 15000]);
+  assert.deepEqual(second.offers.map(o => o.price), [8000, 3000]);
+  assert.equal(rest.length, 4);
+  assert.equal(rest.at(-1).date, '2027-03-28');
+});
+
+test('TicketDive の日程別データがない期間表示を単一公演や0件として扱わない', () => {
+  const html = fixture('ylbum2027').split('<script')[0];
+  assert.throws(() => extractSiteEvents(html, 'https://ticketdive.com/event/ylbum2027', source('ticketdive'), config), /複数公演/);
+});

@@ -87,6 +87,37 @@ function tiget($, pageUrl, source, config) {
   return normalizeEvents([...groups.values()], pageUrl, source, config);
 }
 
+// A date range has no single venue or time. TicketDive links ticket types
+// to individual stages by ID, independently of the order of the sales blocks.
+function ticketdiveStages($, title, pageUrl, source, config) {
+  let detail;
+  try {
+    const packed = JSON.parse($('#__NEXT_DATA__').text()).props.pageProps.__superjsonProps;
+    detail = (typeof packed === 'string' ? JSON.parse(packed) : packed).json.eventDetail;
+  } catch { /* Report incomplete schedules as a retrieval failure below. */ }
+  if (!Array.isArray(detail?.stages) || detail.stages.length < 2) {
+    throw new Error('TicketDive の複数公演の日程を読み取れません');
+  }
+  const events = detail.stages.map(stage => {
+    if (!stage.id || !stage.startStage || !stage.venue?.name || !stage.artists?.length) {
+      throw new Error('TicketDive の個別公演情報が不足しています');
+    }
+    const offers = (detail.ticketInfoList ?? []).flatMap(sale =>
+      (sale.ticketTypes ?? []).filter(ticket => ticket.stageIds?.includes(stage.id)).map(ticket => ({
+        name: ticket.name, price: ticket.price, note: ticket.detail,
+        salesStartAt: sale.startApply, salesEndAt: sale.endApply,
+      }))
+    );
+    return {
+      name: [title, stage.stageName].filter(Boolean).join(' '),
+      startDate: stage.startStage, doorTime: stage.openVenue, location: stage.venue,
+      performer: stage.artists, offers,
+      notes: offers.length ? [] : ['券種の料金は購入先で確認してください。'],
+    };
+  });
+  return normalizeEvents(events, pageUrl, source, config);
+}
+
 function ticketdive($, pageUrl, source, config) {
   const title = text($('[class*="EventInfoUnit_name__"]').first().text());
   if (!title) throw new Error('TicketDive の公演情報欄が見つかりません');
@@ -97,6 +128,7 @@ function ticketdive($, pageUrl, source, config) {
   });
   const performers=[fields.get('出演') ?? '',descriptionPerformers($,config,'[class*="EventDetailUnit_detail__"]')].filter(Boolean).join('\n');
   if (!performerMatches(`${title} ${performers}`, config, pageUrl)) return [];
+  if (/[〜~]/.test(text(fields.get('公演日時')))) return ticketdiveStages($, title, pageUrl, source, config);
   const day = date(fields.get('公演日時'));
   const timing = fields.get('公演日時');
   const start = clock(timing, '開演');
