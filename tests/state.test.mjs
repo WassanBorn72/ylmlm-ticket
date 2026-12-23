@@ -87,3 +87,25 @@ test('壊れた端末保存は読み込みエラーとなり、未取得は空�
   assert.equal(parseState(null).version, 1);
   for (const raw of ['invalid', '{}', JSON.stringify({ version: 1, snapshots: { a: {} }, seen: {}, unreadIds: [] })]) assert.throws(() => parseState(raw));
 });
+
+test('部分失敗時は再取得できた公演と保持した公演を区別し、サイト統合・再起動後も維持する', () => {
+  const fresh = event('ASTROXMAS 2026 -MERRY RED-');
+  const later = '2030-01-02T00:00:00Z';
+  const initial = applyResults(emptyState(), [
+    result([fresh, event('old')]),
+    result([event(fresh.id, 'b')], { sourceId: 'b' }),
+  ], config, now);
+  const partial = applyResults(initial, [
+    result([fresh], { status: 'error', errors: ['timeout'], checkedAt: later }),
+    result([], { sourceId: 'b', status: 'error', checkedAt: later }),
+  ], config, later);
+  const restored = parseState(JSON.stringify(partial));
+  const feed = feedFromState(restored, config, later);
+  assert.equal(feed.sources[0].status, 'error');
+  assert.deepEqual(feed.events.find(e => e.id === fresh.id).staleSourceIds, ['b']);
+  assert.deepEqual(feed.events.find(e => e.id === 'old').staleSourceIds, ['a']);
+  const single = feedFromState(restored, { sources: [source] }, later);
+  assert.deepEqual(single.events.find(e => e.id === fresh.id).staleSourceIds, []);
+  assert.equal(single.events.find(e => e.id === fresh.id).updatedAt, later);
+  assert.equal(single.events.find(e => e.id === 'old').updatedAt, now);
+});

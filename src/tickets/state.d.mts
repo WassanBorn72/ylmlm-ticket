@@ -4,7 +4,7 @@ import type { Config, SourceResult } from './collector.mjs';
 export type DeviceState = {
   official?: OfficialSnapshot;
   favoriteChanges?: Record<string, {favoriteId: string; detectedAt: string; fields: {key: string; label: string; before: string; after: string}[]}>;
-  version: number; snapshots: Record<string, SourceResult & { initialized: boolean; lastSuccessAt: string | null }>;
+  version: number; snapshots: Record<string, SourceResult & { refreshedIds?: string[]; initialized: boolean; lastSuccessAt: string | null }>;
   seen: Record<string, { date: string; firstSeenAt: string }>; unreadIds: string[]; lastSyncAt: string | null;
 };
 export function emptyState(): DeviceState;

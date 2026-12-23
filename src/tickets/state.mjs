@@ -23,7 +23,8 @@ export function mergeEvents(events) {
     const previous = merged.get(event.id);
     if (!previous) { merged.set(event.id, event); continue; }
     merged.set(event.id, {
-      ...event, artists: [...new Map([...(previous.artists ?? []), ...(event.artists ?? [])].map(artist => [artist.id, artist])).values()], venue: previous.venue.length > event.venue.length ? previous.venue : event.venue,
+      ...event, staleSourceIds: [...new Set([...(previous.staleSourceIds ?? []), ...(event.staleSourceIds ?? [])])],
+      artists: [...new Map([...(previous.artists ?? []), ...(event.artists ?? [])].map(artist => [artist.id, artist])).values()], venue: previous.venue.length > event.venue.length ? previous.venue : event.venue,
       address: event.address || previous.address, doorsAt: event.doorsAt || previous.doorsAt,
       offers: [...previous.offers, ...event.offers], notes: [...(previous.notes ?? []), ...(event.notes ?? [])],
       sourceUrls: [...new Set([...previous.sourceUrls, ...event.sourceUrls])],
@@ -51,9 +52,11 @@ export function applyResults(previous, results, config, now = new Date().toISOSt
       }
     }
     const replacement = new Map((result.status === 'ok' ? [] : old?.events ?? []).map(event => [event.id, event]));
-    for (const event of events) replacement.set(event.id, event);
+    for (const event of events) replacement.set(event.id, { ...event, updatedAt: result.checkedAt });
     next.snapshots[result.sourceId] = {
       ...result, events: [...replacement.values()].filter(event => event.date >= today),
+      // An unrelated page can fail even when this event was refreshed.
+      refreshedIds: events.map(event => event.id),
       initialized: old?.initialized || result.status === 'ok',
       lastSuccessAt: result.status === 'ok' ? now : old?.lastSuccessAt ?? null,
     };
@@ -71,15 +74,14 @@ export function feedFromState(state, config, now = new Date().toISOString()) {
   const today = todayInJapan(now);
   const events = mergeEvents(config.sources.flatMap(source => {
     const snapshot = state.snapshots[source.id];
+    const refreshed = new Set(Array.isArray(snapshot?.refreshedIds) ? snapshot.refreshedIds : []);
     return (snapshot?.events ?? []).filter(event => event.date >= today).map(event => ({
-      ...event, staleSourceIds: snapshot.status !== 'ok' ? [source.id] : [],
+      ...event, staleSourceIds: snapshot.status !== 'ok' && !refreshed.has(event.id) ? [source.id] : [],
       firstSeenAt: state.seen[event.id]?.firstSeenAt ?? snapshot.checkedAt,
-      updatedAt: snapshot.status === 'ok' ? snapshot.checkedAt : snapshot.lastSuccessAt ?? snapshot.checkedAt,
+      updatedAt: event.updatedAt ?? snapshot.lastSuccessAt ?? snapshot.checkedAt,
       isBaseline: !state.unreadIds.includes(event.id),
     }));
   }));
-  // Collect stale provenance after merging offers from multiple sources.
-  for (const event of events) event.staleSourceIds = config.sources.filter(source => state.snapshots[source.id]?.status !== 'ok' && event.offers.some(offer => offer.sourceId === source.id)).map(source => source.id);
   return { events: enrichWithOfficialDetails(events, state.official), lastSyncAt: state.lastSyncAt, sources: config.sources.map(source => {
     const snapshot = state.snapshots[source.id];
     return { id: source.id, name: source.name, status: snapshot?.status ?? 'pending', errors: snapshot?.errors ?? [], checkedAt: snapshot?.checkedAt, found: snapshot?.found, lastSuccessAt: snapshot?.lastSuccessAt };
